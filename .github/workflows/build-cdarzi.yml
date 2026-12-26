@@ -1,6 +1,9 @@
 name: Build cDarzi ISO
 
-on:
+"on":
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       kernel_version:
@@ -37,14 +40,12 @@ jobs:
 
       - name: Download and compile Linux kernel
         env:
-          KERNEL_VERSION: ${{ inputs.kernel_version }}
+          KERNEL_VERSION: ${{ inputs.kernel_version || '6.12.6' }}
         run: |
           set -euo pipefail
-
           wget -q "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz"
           tar -xf "linux-${KERNEL_VERSION}.tar.xz"
           cd "linux-${KERNEL_VERSION}"
-
           make defconfig
           ./scripts/config --enable BLK_DEV_INITRD
           ./scripts/config --enable DEVTMPFS
@@ -58,67 +59,33 @@ jobs:
           ./scripts/config --enable EFI
           ./scripts/config --enable EFI_STUB
           make olddefconfig
-
           for option in BLK_DEV_INITRD DEVTMPFS DEVTMPFS_MOUNT FB DRM WLAN CFG80211 MAC80211 RFKILL; do
-            if ! grep -q "^CONFIG_${option}=y$" .config; then
-              echo "Required kernel option CONFIG_${option} was not enabled."
-              exit 1
-            fi
+            grep -q "^CONFIG_${option}=y$" .config || { echo "Missing CONFIG_${option}"; exit 1; }
           done
-
           make -j"$(nproc)" bzImage
           mkdir -p "$GITHUB_WORKSPACE/out/boot"
           cp arch/x86/boot/bzImage "$GITHUB_WORKSPACE/out/boot/bzImage"
 
       - name: Download and compile static BusyBox
         env:
-          BUSYBOX_VERSION: ${{ inputs.busybox_version }}
+          BUSYBOX_VERSION: ${{ inputs.busybox_version || '1.36.1' }}
         run: |
           set -euo pipefail
-
           wget -q "https://busybox.net/downloads/busybox-${BUSYBOX_VERSION}.tar.bz2"
           tar -xjf "busybox-${BUSYBOX_VERSION}.tar.bz2"
           cd "busybox-${BUSYBOX_VERSION}"
-
           make defconfig
-
-          enable_busybox_option() {
-            option="$1"
-            if grep -q "^# ${option} is not set$" .config; then
-              sed -i "s/^# ${option} is not set$/${option}=y/" .config
-            elif grep -q "^${option}=" .config; then
-              sed -i "s/^${option}=.*/${option}=y/" .config
-            else
-              printf '%s=y\n' "$option" >> .config
-            fi
-          }
-
-          enable_busybox_option CONFIG_STATIC
-          enable_busybox_option CONFIG_SETSID
-          enable_busybox_option CONFIG_CTTYHACK
-
+          sed -i 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' .config
+          grep -q '^CONFIG_STATIC=y$' .config || { echo "Could not enable static BusyBox"; exit 1; }
           make oldconfig </dev/null
-
-          for option in CONFIG_STATIC CONFIG_SETSID CONFIG_CTTYHACK; do
-            if ! grep -q "^${option}=y$" .config; then
-              echo "Required BusyBox option ${option} could not be enabled."
-              exit 1
-            fi
-          done
-
           make -j"$(nproc)"
-
           ROOTFS="$GITHUB_WORKSPACE/out/rootfs"
           mkdir -p "$ROOTFS"
           make CONFIG_PREFIX="$ROOTFS" install
           install -D -m 0755 "$GITHUB_WORKSPACE/rootfs/init" "$ROOTFS/init"
           mkdir -p "$ROOTFS"/{proc,sys,dev,dev/pts,run,tmp}
-
           file "$ROOTFS/bin/busybox"
-          if ! file "$ROOTFS/bin/busybox" | grep -q 'statically linked'; then
-            echo "BusyBox was not built as a static binary."
-            exit 1
-          fi
+          file "$ROOTFS/bin/busybox" | grep -q 'statically linked' || { echo "BusyBox is not static"; exit 1; }
 
       - name: Create compressed initramfs
         run: |
@@ -139,6 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           grub-mkrescue -o "$GITHUB_WORKSPACE/cDarzi.iso" "$GITHUB_WORKSPACE/iso"
+          test -s "$GITHUB_WORKSPACE/cDarzi.iso"
           xorriso -indev "$GITHUB_WORKSPACE/cDarzi.iso" -report_el_torito plain
 
       - name: Upload cDarzi ISO
