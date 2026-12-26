@@ -1,0 +1,54 @@
+#!/bin/sh
+
+# cDarzi init process. This script runs as PID 1 from the initramfs.
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export HOME=/root
+export TERM=${TERM:-linux}
+
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /run /tmp
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run 2>/dev/null || true
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2>/dev/null || true
+
+clear 2>/dev/null || true
+
+echo
+echo "  ========================================"
+echo "                 cDarzi OS"
+echo "          Minimal Linux environment"
+echo "  ========================================"
+echo
+echo "  Kernel: $(uname -r)"
+echo "  Architecture: $(uname -m)"
+echo
+
+echo "  Network interfaces:"
+if [ -d /sys/class/net ]; then
+    for interface in /sys/class/net/*; do
+        [ -e "$interface" ] || continue
+        echo "    - ${interface##*/}"
+    done
+else
+    echo "    Network interface information unavailable."
+fi
+
+echo
+echo "  Type 'help' for available BusyBox applets."
+echo "  Type 'reboot -f' to restart the system."
+echo
+
+if command -v setsid >/dev/null 2>&1 && command -v cttyhack >/dev/null 2>&1; then
+    exec setsid cttyhack /bin/sh
+fi
+
+echo "  Terminal helper applets unavailable; starting /bin/sh directly."
+exec /bin/sh
+
+# PID 1 must not exit. If the shell exits, keep the system alive.
+while :; do
+    sleep 3600
+done
