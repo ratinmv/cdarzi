@@ -93,11 +93,56 @@ jobs:
             printf '\nCONFIG_STATIC=y\n' >> .config
           fi
 
-          if ! grep -q '^CONFIG_STATIC=y$' .config; then
+          if ! grep -q '^CONFIG_STATIC=y"$(nproc)"
+
+          ROOTFS="$GITHUB_WORKSPACE/out/rootfs"
+          mkdir -p "$ROOTFS"
+          make CONFIG_PREFIX="$ROOTFS" install
+
+          install -D -m 0755 "$GITHUB_WORKSPACE/rootfs/init" "$ROOTFS/init"
+          mkdir -p "$ROOTFS"/{proc,sys,dev,dev/pts,run,tmp}
+
+          file "$ROOTFS/bin/busybox"
+          if ! file "$ROOTFS/bin/busybox" | grep -q 'statically linked'; then
+            echo "BusyBox was not built as a static binary."
+            exit 1
+          fi
+
+      - name: Create compressed initramfs
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/out/rootfs"
+          find . -print0 | cpio --null -o --format=newc | gzip -9 > "$GITHUB_WORKSPACE/out/boot/initramfs.cpio.gz"
+
+      - name: Prepare GRUB ISO tree
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/iso/boot/grub/fonts"
+          cp /usr/share/grub/unicode.pf2 "$GITHUB_WORKSPACE/iso/boot/grub/fonts/unicode.pf2"
+          cp "$GITHUB_WORKSPACE/grub/grub.cfg" "$GITHUB_WORKSPACE/iso/boot/grub/grub.cfg"
+          cp "$GITHUB_WORKSPACE/out/boot/bzImage" "$GITHUB_WORKSPACE/iso/boot/bzImage"
+          cp "$GITHUB_WORKSPACE/out/boot/initramfs.cpio.gz" "$GITHUB_WORKSPACE/iso/boot/initramfs.cpio.gz"
+
+      - name: Build hybrid BIOS/UEFI ISO
+        run: |
+          set -euo pipefail
+          grub-mkrescue -o "$GITHUB_WORKSPACE/cDarzi.iso" "$GITHUB_WORKSPACE/iso"
+          xorriso -indev "$GITHUB_WORKSPACE/cDarzi.iso" -report_el_torito plain
+
+      - name: Upload cDarzi ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: cDarzi-ISO
+          path: cDarzi.iso
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+ .config; then
             echo "BusyBox static linking could not be enabled."
             exit 1
           fi
 
+          make oldconfig </dev/null
           make -j"$(nproc)"
 
           ROOTFS="$GITHUB_WORKSPACE/out/rootfs"
