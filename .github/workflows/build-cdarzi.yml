@@ -33,7 +33,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison flex libssl-dev libelf-dev dwarves build-essential \
             cpio xz-utils zstd wget grub-pc-bin grub-efi-amd64-bin \
-            grub-common xorriso mtools dosfstools
+            grub-common xorriso mtools dosfstools file
 
       - name: Download and compile Linux kernel
         env:
@@ -52,6 +52,7 @@ jobs:
           ./scripts/config --enable DEVTMPFS_MOUNT
           ./scripts/config --enable FB
           ./scripts/config --enable DRM
+          ./scripts/config --enable WLAN
           ./scripts/config --enable CFG80211
           ./scripts/config --enable MAC80211
           ./scripts/config --enable RFKILL
@@ -60,7 +61,7 @@ jobs:
 
           make olddefconfig
 
-          for option in BLK_DEV_INITRD DEVTMPFS DEVTMPFS_MOUNT FB DRM CFG80211 MAC80211 RFKILL; do
+          for option in BLK_DEV_INITRD DEVTMPFS DEVTMPFS_MOUNT FB DRM WLAN CFG80211 MAC80211 RFKILL; do
             if ! grep -q "^CONFIG_${option}=y$" .config; then
               echo "Required kernel option CONFIG_${option} was not enabled."
               exit 1
@@ -121,7 +122,8 @@ jobs:
       - name: Prepare GRUB ISO tree
         run: |
           set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/iso/boot/grub"
+          mkdir -p "$GITHUB_WORKSPACE/iso/boot/grub/fonts"
+          cp /usr/share/grub/unicode.pf2 "$GITHUB_WORKSPACE/iso/boot/grub/fonts/unicode.pf2"
           cp "$GITHUB_WORKSPACE/grub/grub.cfg" "$GITHUB_WORKSPACE/iso/boot/grub/grub.cfg"
           cp "$GITHUB_WORKSPACE/out/boot/bzImage" "$GITHUB_WORKSPACE/iso/boot/bzImage"
           cp "$GITHUB_WORKSPACE/out/boot/initramfs.cpio.gz" "$GITHUB_WORKSPACE/iso/boot/initramfs.cpio.gz"
