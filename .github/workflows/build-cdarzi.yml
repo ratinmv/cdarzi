@@ -46,7 +46,6 @@ jobs:
           cd "linux-${KERNEL_VERSION}"
 
           make defconfig
-
           ./scripts/config --enable BLK_DEV_INITRD
           ./scripts/config --enable DEVTMPFS
           ./scripts/config --enable DEVTMPFS_MOUNT
@@ -58,7 +57,6 @@ jobs:
           ./scripts/config --enable RFKILL
           ./scripts/config --enable EFI
           ./scripts/config --enable EFI_STUB
-
           make olddefconfig
 
           for option in BLK_DEV_INITRD DEVTMPFS DEVTMPFS_MOUNT FB DRM WLAN CFG80211 MAC80211 RFKILL; do
@@ -69,7 +67,6 @@ jobs:
           done
 
           make -j"$(nproc)" bzImage
-
           mkdir -p "$GITHUB_WORKSPACE/out/boot"
           cp arch/x86/boot/bzImage "$GITHUB_WORKSPACE/out/boot/bzImage"
 
@@ -85,20 +82,35 @@ jobs:
 
           make defconfig
 
-          if grep -q '^# CONFIG_STATIC is not set$' .config; then
-            sed -i 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' .config
-          elif grep -q '^CONFIG_STATIC=' .config; then
-            sed -i 's/^CONFIG_STATIC=.*/CONFIG_STATIC=y/' .config
-          else
-            printf '\nCONFIG_STATIC=y\n' >> .config
-          fi
+          enable_busybox_option() {
+            option="$1"
+            if grep -q "^# ${option} is not set$" .config; then
+              sed -i "s/^# ${option} is not set$/${option}=y/" .config
+            elif grep -q "^${option}=" .config; then
+              sed -i "s/^${option}=.*/${option}=y/" .config
+            else
+              printf '%s=y\n' "$option" >> .config
+            fi
+          }
 
-          if ! grep -q '^CONFIG_STATIC=y"$(nproc)"
+          enable_busybox_option CONFIG_STATIC
+          enable_busybox_option CONFIG_SETSID
+          enable_busybox_option CONFIG_CTTYHACK
+
+          make oldconfig </dev/null
+
+          for option in CONFIG_STATIC CONFIG_SETSID CONFIG_CTTYHACK; do
+            if ! grep -q "^${option}=y$" .config; then
+              echo "Required BusyBox option ${option} could not be enabled."
+              exit 1
+            fi
+          done
+
+          make -j"$(nproc)"
 
           ROOTFS="$GITHUB_WORKSPACE/out/rootfs"
           mkdir -p "$ROOTFS"
           make CONFIG_PREFIX="$ROOTFS" install
-
           install -D -m 0755 "$GITHUB_WORKSPACE/rootfs/init" "$ROOTFS/init"
           mkdir -p "$ROOTFS"/{proc,sys,dev,dev/pts,run,tmp}
 
@@ -113,56 +125,6 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/out/rootfs"
           find . -print0 | cpio --null -o --format=newc | gzip -9 > "$GITHUB_WORKSPACE/out/boot/initramfs.cpio.gz"
-
-      - name: Prepare GRUB ISO tree
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/iso/boot/grub/fonts"
-          cp /usr/share/grub/unicode.pf2 "$GITHUB_WORKSPACE/iso/boot/grub/fonts/unicode.pf2"
-          cp "$GITHUB_WORKSPACE/grub/grub.cfg" "$GITHUB_WORKSPACE/iso/boot/grub/grub.cfg"
-          cp "$GITHUB_WORKSPACE/out/boot/bzImage" "$GITHUB_WORKSPACE/iso/boot/bzImage"
-          cp "$GITHUB_WORKSPACE/out/boot/initramfs.cpio.gz" "$GITHUB_WORKSPACE/iso/boot/initramfs.cpio.gz"
-
-      - name: Build hybrid BIOS/UEFI ISO
-        run: |
-          set -euo pipefail
-          grub-mkrescue -o "$GITHUB_WORKSPACE/cDarzi.iso" "$GITHUB_WORKSPACE/iso"
-          xorriso -indev "$GITHUB_WORKSPACE/cDarzi.iso" -report_el_torito plain
-
-      - name: Upload cDarzi ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: cDarzi-ISO
-          path: cDarzi.iso
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
- .config; then
-            echo "BusyBox static linking could not be enabled."
-            exit 1
-          fi
-
-          make oldconfig </dev/null
-          make -j"$(nproc)"
-
-          ROOTFS="$GITHUB_WORKSPACE/out/rootfs"
-          mkdir -p "$ROOTFS"
-          make CONFIG_PREFIX="$ROOTFS" install
-
-          install -D -m 0755 "$GITHUB_WORKSPACE/rootfs/init" "$ROOTFS/init"
-          mkdir -p "$ROOTFS"/{proc,sys,dev,dev/pts,run,tmp}
-
-          file "$ROOTFS/bin/busybox"
-          if ! file "$ROOTFS/bin/busybox" | grep -q 'statically linked'; then
-            echo "BusyBox was not built as a static binary."
-            exit 1
-          fi
-
-      - name: Create compressed initramfs
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/out/rootfs"
-          find . -print0 | cpio --null -o --format=newc | gzip -9             > "$GITHUB_WORKSPACE/out/boot/initramfs.cpio.gz"
 
       - name: Prepare GRUB ISO tree
         run: |
